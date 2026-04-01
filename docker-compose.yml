@@ -1,0 +1,15 @@
+services:
+  app:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    
+    container_name: python-etl
+
+    volumes:
+      - .:/app
+
+    stdin_open: true
+    tty: true
+
+# docker exec -it python bash

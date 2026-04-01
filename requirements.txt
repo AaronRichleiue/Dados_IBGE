@@ -1,0 +1,6 @@
+pandas>=2.0
+numpy
+requests
+sqlalchemy
+rapidfuzz>=3.0
+unidecode>=1.3
