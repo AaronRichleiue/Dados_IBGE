@@ -46,228 +46,225 @@ from unidecode import unidecode
 from rapidfuzz import process, fuzz
 
 # -----------------------------
-# normalização
+# util
 # -----------------------------
 def normalizar(texto):
-    if pd.isna(texto):
-        return ""
-    return unidecode(str(texto)).lower().strip()
+    return unidecode(str(texto)).lower().strip() if pd.notna(texto) else ""
+
+
+def normalizar_colunas(df):
+    df.columns = (
+        df.columns
+        .map(unidecode)
+        .str.lower()
+        .str.strip()
+        .str.replace(" ", "_")
+    )
+    return df
+
+
+def melhor_match(nome, lista):
+    if not lista:
+        return None, 0
+
+    resultado = process.extractOne(nome, lista, scorer=fuzz.WRatio)
+
+    if not resultado:
+        return None, 0
+
+    match, score, _ = resultado
+
+    if score < 85:
+        resultado = process.extractOne(nome, lista, scorer=fuzz.WRatio)
+        if not resultado:
+            return None, score
+        match, score, _ = resultado
+
+    return match, score
 
 
 # -----------------------------
-# caminhos
+# paths
 # -----------------------------
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-hd_path = BASE_DIR / "data/raw/HD_MUNICIPIO_202508191027.csv"
-dtb_path = BASE_DIR / "data/raw/RELATORIO_DTB_BRASIL_2024_MUNICIPIOS.csv"
+hd = pd.read_csv(BASE_DIR / "data/raw/HD_MUNICIPIO_202508191027.csv", dtype=str)
+hd1 = pd.read_csv(BASE_DIR / "data/raw/HD_MUNICIPIO_202508191027.csv", dtype=str)
+dtb = pd.read_csv(BASE_DIR / "data/raw/RELATORIO_DTB_BRASIL_2024_DISTRITOS.csv", skiprows=6, dtype=str)
 
 # -----------------------------
-# carregar dados
+# limpeza
 # -----------------------------
-hd = pd.read_csv(hd_path, dtype=str)
+hd = normalizar_colunas(hd)
+hd1 = normalizar_colunas(hd1)
+dtb = normalizar_colunas(dtb)
 
-# DEBUG
-# print("Colunas brutas HD:")
-# for col in hd.columns:
-#     print(repr(col))
-# print([repr(c) for c in hd.columns])
+mapa_uf = {
+    "acre": "AC",
+    "alagoas": "AL",
+    "amapa": "AP",
+    "amazonas": "AM",
+    "bahia": "BA",
+    "ceara": "CE",
+    "distrito federal": "DF",
+    "espirito santo": "ES",
+    "goias": "GO",
+    "maranhao": "MA",
+    "mato grosso": "MT",
+    "mato grosso do sul": "MS",
+    "minas gerais": "MG",
+    "para": "PA",
+    "paraiba": "PB",
+    "parana": "PR",
+    "pernambuco": "PE",
+    "piaui": "PI",
+    "rio de janeiro": "RJ",
+    "rio grande do norte": "RN",
+    "rio grande do sul": "RS",
+    "rondonia": "RO",
+    "roraima": "RR",
+    "santa catarina": "SC",
+    "sao paulo": "SP",
+    "sergipe": "SE",
+    "tocantins": "TO"
+}
 
+dtb = dtb[dtb["uf"].notna()]
+dtb = dtb.loc[:, ~dtb.columns.str.contains("^unnamed")]
 
-dtb = pd.read_csv(
-    dtb_path,
-    sep=",",          # ajuste se for ;
-    encoding="utf-8-sig",
-    skiprows=6,
-    header=0,
-    dtype=str
-)
-
-# DEBUG
-# print("Colunas brutas DTB:")
-# for col in dtb.columns:
-#     print(repr(col))
-# print([repr(c) for c in dtb.columns])
-
-
-# -----------------------------
-# limpeza DTB
-# -----------------------------
-dtb = dtb.loc[:, dtb.columns.notna()]
-
-dtb.columns = (
-    dtb.columns
-    .str.strip()
-    .str.replace('"', '', regex=False)
-)
-
-dtb = dtb.loc[:, ~dtb.columns.str.contains("^Unnamed")]
-
-# DEBUG
-# print("Colunas limpas DTB:")
-# print(dtb.columns.tolist())
-
-# -----------------------------
-# limpar nomes de colunas
-# -----------------------------
-hd.columns = hd.columns.str.strip()
-dtb.columns = dtb.columns.str.strip()
+hd["uf"] = hd["uf"].str.upper().str.strip()
+hd1["uf"] = hd1["uf"].str.upper().str.strip()
+dtb["uf"] = dtb["nome_uf"].apply(normalizar).map(mapa_uf)
+dtb = dtb.drop(columns=[
+    "codigo_de_distrito_completo.1",
+    "nome_distrito.1"
+], errors="ignore")
 
 # -----------------------------
-# normalização
+# normalização interna (NÃO altera original)
 # -----------------------------
-hd["UF"] = hd["UF"].str.upper().str.strip()
-hd["nome_norm"] = hd["NOME"].apply(normalizar)
-hd["chave"] = hd["UF"] + "_" + hd["nome_norm"]
+hd["nome_norm"] = hd["nome"].apply(normalizar)
+hd1["nome_norm"] = hd["nome"].apply(normalizar)
 
-dtb["UF"] = dtb["UF"].str.upper().str.strip()
-dtb["nome_norm"] = dtb["Nome_Município"].apply(normalizar)
-
-# -----------------------------
-# estrutura por UF (mais seguro)
-# -----------------------------
-municipios_por_uf = {}
-
-for uf in dtb["UF"].dropna().unique():
-    subset = dtb[dtb["UF"] == uf]
-    municipios_por_uf[uf] = subset[["nome_norm", "Nome_Município", "Código Município Completo"]].to_dict("records")
-
+dtb["distrito_norm"] = dtb["nome_distrito"].apply(normalizar)
+dtb["municipio_norm"] = dtb["nome_municipio"].apply(normalizar)
 
 # -----------------------------
-# função de matching
+# index por UF
 # -----------------------------
-def encontrar_match(row):
+base_por_uf = {}
 
-    nome = row["nome_norm"]
-    uf = row["UF"]
+for uf, grupo in dtb.groupby("uf"):
+    base_por_uf[uf] = {
+        "distritos": grupo[
+            ["distrito_norm", "codigo_de_distrito_completo", "nome_distrito"]
+        ].to_dict("records"),
 
-    if uf not in municipios_por_uf:
-        return None, None
-
-    candidatos = municipios_por_uf[uf]
-
-    nomes_lista = [c["nome_norm"] for c in candidatos]
-
-    resultado = process.extractOne(
-        nome,
-        nomes_lista,
-        scorer=fuzz.token_set_ratio
-    )
-
-    if resultado is None:
-        return None, None
-
-    melhor_nome, score, idx = resultado
-
-    # fallback
-    if score < 90:
-        resultado = process.extractOne(
-            nome,
-            nomes_lista,
-            scorer=fuzz.partial_ratio
-        )
-
-        if resultado is None:
-            return None, None
-
-        melhor_nome, score, idx = resultado
-
-        if score < 85:
-            return None, None
-
-    # 🔥 AQUI ESTÁ A CORREÇÃO REAL
-    registro = candidatos[idx]
-
-    return (
-        registro["Nome_Município"],
-        registro["Código Município Completo"]
-    )
-
-
-# -----------------------------
-# gerar mapeamento único
-# -----------------------------
-mapeamento = {}
-
-for chave, grupo in hd.groupby("chave"):
-
-    uf = grupo["UF"].iloc[0]
-    nome = grupo["nome_norm"].iloc[0]
-
-    row_fake = {
-        "UF": uf,
-        "nome_norm": nome
+        "municipios": grupo[
+            ["municipio_norm", "codigo_municipio_completo", "nome_municipio"]
+        ].drop_duplicates().to_dict("records")
     }
 
-    nome_corrigido, codigo = encontrar_match(row_fake)
 
-    # DEBUG
-    # if nome_corrigido is None:
-    #     print(f"SEM MATCH: {uf} - {nome}")
+# -----------------------------
+# matching
+# -----------------------------
+erros_hd = []
+erros_hd1 = []
 
-    mapeamento[chave] = (nome_corrigido, codigo)
+def validar_match(nome, match):
+    return nome in match or match in nome
+
+def resolver(row):
+    uf = row["uf"]
+    nome = row["nome_norm"]
+
+    base = base_por_uf.get(uf)
+
+    if not base:
+        erros.append((uf, nome, "UF não encontrada"))
+        return None
+
+    # -------------------------
+    # listas
+    # -------------------------
+    lista_mun = [m["municipio_norm"] for m in base["municipios"]]
+    lista_dist = [d["distrito_norm"] for d in base["distritos"]]
+
+    # -------------------------
+    # 1. MATCH EXATO (PRIORIDADE MÁXIMA)
+    # -------------------------
+    if nome in lista_mun:
+        registro = next(m for m in base["municipios"] if m["municipio_norm"] == nome)
+        return registro["codigo_municipio_completo"]
+
+    if nome in lista_dist:
+        registro = next(d for d in base["distritos"] if d["distrito_norm"] == nome)
+        return registro["codigo_de_distrito_completo"]
+
+    # -------------------------
+    # 2. FUZZY MATCH
+    # -------------------------
+    match_mun, score_mun = melhor_match(nome, lista_mun)
+    match_dist, score_dist = melhor_match(nome, lista_dist)
+
+    # -------------------------
+    # 3. MATCH FORTE (ALTA CONFIANÇA)
+    # -------------------------
+    if score_mun >= 90 and validar_match(nome, match_mun):
+        registro = next(m for m in base["municipios"] if m["municipio_norm"] == match_mun)
+        return registro["codigo_municipio_completo"]
+
+    if score_dist >= 90 and validar_match(nome, match_dist):
+        registro = next(d for d in base["distritos"] if d["distrito_norm"] == match_dist)
+        return registro["codigo_de_distrito_completo"]
+
+    # -------------------------
+    # 4. ZONA CINZENTA (NÃO CONFIA)
+    # -------------------------
+    if (75 <= score_mun < 90) or (75 <= score_dist < 90):
+        erros.append((uf, nome, f"suspeito (mun:{score_mun}, dist:{score_dist})"))
+        return None
+
+    # -------------------------
+    # 5. ERRO TOTAL
+    # -------------------------
+    erros.append((uf, nome, f"fraco (mun:{score_mun}, dist:{score_dist})"))
+    return None
 
 
 # -----------------------------
-# aplicar mapeamento
+# aplicar
 # -----------------------------
-def aplicar(row):
-
-    chave = row["chave"]
-
-    nome_corrigido, codigo = mapeamento.get(chave, (None, None))
-
-    if nome_corrigido is not None and nome_corrigido != "":
-        row["NOME"] = str(nome_corrigido).strip()
-
-    if codigo is not None and codigo != "":
-        row["CODIGO_IBGE"] = codigo
-
-    return row
-
-
-hd = hd.apply(aplicar, axis=1)
+hd["codigo_ibge"] = hd.apply(resolver, axis=1)
+hd1["codigo_ibge"] = hd1.apply(resolver, axis=1)
 
 # -----------------------------
-# remover auxiliar
+# relatório de erros
 # -----------------------------
-hd = hd.drop(columns=["nome_norm", "chave"], errors="ignore")
+df_erros = pd.DataFrame(erros, columns=["uf", "nome", "motivo"])
 
 # -----------------------------
-# garantir estrutura final
+# remove colunas técnicas
 # -----------------------------
-colunas_finais = [
-    "MUNICIPIO",
-    "UF",
-    "NOME",
-    "VERBAIRRO",
-    "VERLOG",
-    "CEP",
-    "DESVINC_BAIRRO_LOGR",
-    "CODIGO_IBGE"
-]
-
-hd = hd[colunas_finais]
+hd1_output = hd1.drop(columns=["nome_norm"], errors="ignore")
 
 # -----------------------------
 # salvar
 # -----------------------------
 output_path = BASE_DIR / "data/output/HD_MUNICIPIO_CORRIGIDO.csv"
-output_path.parent.mkdir(parents=True, exist_ok=True)
+output_path1 = BASE_DIR / "data/output/HD_MUNICIPIO_OFICIAL.csv"
+erro_path = BASE_DIR / "data/output/ERROS_MATCH.csv"
 
-hd.to_csv(
-    output_path,
-    index=False,
-    encoding="utf-8",
-    # quoting=csv.QUOTE_ALL
-)
+hd.to_csv(output_path, index=False, encoding="utf-8")
+hd1_output.to_csv(output_path1, index=False, encoding="utf-8")
+df_erros.to_csv(erro_path, index=False, encoding="utf-8")
 
-print(f"Arquivo gerado: {output_path}")
-print("Códigos únicos:", hd["CODIGO_IBGE"].nunique())
-print("Total linhas:", len(hd))
-
-
-
-
-
+# -----------------------------
+# logs
+# -----------------------------
+print("Arquivo gerado:", output_path)
+print("Erros:", len(df_erros))
+print("Códigos únicos:", hd["codigo_ibge"].nunique())
+print("Códigos únicos tabela oficial:", hd1["codigo_ibge"].nunique())
 
