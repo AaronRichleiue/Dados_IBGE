@@ -175,7 +175,7 @@ erros_hd1 = []
 def validar_match(nome, match):
     return nome in match or match in nome
 
-def resolver(row):
+def resolver(row, erros):
     uf = row["uf"]
     nome = row["nome_norm"]
 
@@ -236,13 +236,14 @@ def resolver(row):
 # -----------------------------
 # aplicar
 # -----------------------------
-hd["codigo_ibge"] = hd.apply(resolver, axis=1)
-hd1["codigo_ibge"] = hd1.apply(resolver, axis=1)
+hd["codigo_ibge"] = hd.apply(lambda row: resolver(row, erros_hd), axis=1)
+hd1["codigo_ibge"] = hd1.apply(lambda row: resolver(row, erros_hd1), axis=1)
 
 # -----------------------------
 # relatório de erros
 # -----------------------------
-df_erros = pd.DataFrame(erros, columns=["uf", "nome", "motivo"])
+df_erros_hd = pd.DataFrame(erros_hd, columns=["uf", "nome", "motivo"])
+df_erros_hd1 = pd.DataFrame(erros_hd1, columns=["uf", "nome", "motivo"])
 
 # -----------------------------
 # remove colunas técnicas
@@ -254,17 +255,20 @@ hd1_output = hd1.drop(columns=["nome_norm"], errors="ignore")
 # -----------------------------
 output_path = BASE_DIR / "data/output/HD_MUNICIPIO_CORRIGIDO.csv"
 output_path1 = BASE_DIR / "data/output/HD_MUNICIPIO_OFICIAL.csv"
-erro_path = BASE_DIR / "data/output/ERROS_MATCH.csv"
+erro_path_hd = BASE_DIR / "data/output/ERROS_MATCH_HD.csv"
+erro_path_hd1 = BASE_DIR / "data/output/ERROS_MATCH_HD1.csv"
 
 hd.to_csv(output_path, index=False, encoding="utf-8")
 hd1_output.to_csv(output_path1, index=False, encoding="utf-8")
-df_erros.to_csv(erro_path, index=False, encoding="utf-8")
+df_erros_hd.to_csv(erro_path_hd, index=False, encoding="utf-8")
+df_erros_hd1.to_csv(erro_path_hd1, index=False, encoding="utf-8")
 
 # -----------------------------
 # logs
 # -----------------------------
 print("Arquivo gerado:", output_path)
-print("Erros:", len(df_erros))
+print("Erros HD:", len(df_erros_hd))
+print("Erros HD1:", len(df_erros_hd1))
 print("Códigos únicos:", hd["codigo_ibge"].nunique())
 print("Códigos únicos tabela oficial:", hd1["codigo_ibge"].nunique())
 
